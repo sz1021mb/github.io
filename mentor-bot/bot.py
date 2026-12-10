@@ -8,6 +8,7 @@
   3. マインド変革講座: 提出から REMIND_HOURS 時間たってもメンターのリアクションが
      無ければ通知
   4. 1日1回、前日の提出状況(提出済み / 未提出)をまとめて通知
+  5. 日報が ABSENT_DAYS 日続けて未提出の受講生を通知(4と同じタイミング)
 
 通知済みかどうかは、通知チャンネルに残っているbot自身の投稿の目印 [[...]] で判定する。
 受講生へのメンションは一切しない(名前は文字で書くだけ)。
@@ -47,6 +48,8 @@ NEW_MAX_AGE_HOURS = 24      # これより古い投稿は「新着通知」し�
 LOOKBACK_HOURS = 72         # リマインド対象としてさかのぼる範囲
 SUMMARY_HOUR = int(env("SUMMARY_HOUR", "9"))        # 日次まとめを送る時刻(JST)
 DAY_CUTOFF_HOUR = int(env("DAY_CUTOFF_HOUR", "4"))  # 深夜この時刻までの提出は前日分として数える
+ABSENT_DAYS = int(env("ABSENT_DAYS", "3"))  # 日報がこの日数続けて未提出なら通知
+ABSENT_LOOKBACK_DAYS = 10  # 最後の提出がこれより前の人は対象外(卒業・休会とみなす)
 ACTIVE_DAYS = 7             # この日数以内に提出のある人を「提出対象の受講生」とみなす
 DRY_RUN = env("DRY_RUN") == "1"
 
@@ -291,7 +294,7 @@ def main():
     target_day = day_of(now) - timedelta(days=1)
     summary_due = (now.astimezone(JST).hour >= SUMMARY_HOUR
                    and f"summary:{target_day}" not in done)
-    lookback = timedelta(days=ACTIVE_DAYS + 2) if summary_due else timedelta(hours=LOOKBACK_HOURS)
+    lookback = timedelta(days=ABSENT_LOOKBACK_DAYS + 2) if summary_due else timedelta(hours=LOOKBACK_HOURS)
     since = now - lookback
 
     nippo = fetch_channel_tree(NIPPO_CH, since)
@@ -303,7 +306,7 @@ def main():
     style = [m["content"][:500] for m in nippo
              if m["author"]["id"] == MENTOR_ID and len(m.get("content") or "") > 30][:4]
 
-    counts = {"new": 0, "remind": 0, "mind": 0, "summary": 0}
+    counts = {"new": 0, "remind": 0, "mind": 0, "summary": 0, "absent": 0}
     recent = now - timedelta(hours=LOOKBACK_HOURS)
 
     # 1, 2. 日報
@@ -359,6 +362,28 @@ def main():
         lines.append(f"-# 対象: 直近{ACTIVE_DAYS}日間に1回以上提出した受講生")
         send("\n".join(lines), f"summary:{target_day}")
         counts["summary"] = 1
+
+        # 5. 日報が ABSENT_DAYS 日続けて未提出(最後の提出1件につき1回だけ通知)
+        last = {}
+        for m in nippo:
+            if is_submission(m) and day_of(snowflake_time(m["id"])) <= target_day:
+                uid = m["author"]["id"]
+                if uid not in last or int(m["id"]) > int(last[uid]["id"]):
+                    last[uid] = m
+        for uid, m in last.items():
+            last_day = day_of(snowflake_time(m["id"]))
+            gap = (target_day - last_day).days
+            if gap < ABSENT_DAYS or gap > ABSENT_LOOKBACK_DAYS:
+                continue
+            if any(is_submission(x) and x["author"]["id"] == uid and int(x["id"]) > int(m["id"])
+                   for x in nippo):
+                continue  # 今日すでに提出済み
+            marker = f"absent:{m['id']}"
+            if marker in done:
+                continue
+            send(f"🚨 **日報が{gap}日間 未提出です**\n**{display_name(m['author'])}** さん\n"
+                 f"最後の提出({last_day:%m/%d}): {link(m)}", marker)
+            counts["absent"] += 1
 
     print("sent:", counts)
 
