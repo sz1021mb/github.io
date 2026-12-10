@@ -1,0 +1,29 @@
+name: mentor-bot
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"   # 10分おき(GitHub側の都合で数分〜十数分遅れることがあります)
+  workflow_dispatch:
+
+concurrency:
+  group: mentor-bot
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: mentor-bot
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python mentor-bot/bot.py
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          MENTOR_USER_ID: ${{ secrets.MENTOR_USER_ID }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
